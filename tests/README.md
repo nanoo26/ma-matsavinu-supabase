@@ -66,6 +66,11 @@ ALTER TABLE public.expenses
   Later edits retain that start and do not restart numbering. Scheduled later
   versions keep their existing effective-month semantics. Stopping a converted
   row uses recurring revision checks and preserves its history.
+- The recurring edit form separates the effective month from the installment
+  counting start month. The latter can precede the effective month, but cannot
+  precede the original expense start. Both are validated before the single PATCH.
+  Clients omitting the new input retain the existing counting start (or default
+  to the effective month for a first conversion).
 - Empty history preserves the original behavior; no past financial values are
   reconstructed or corrected. Failed/unavailable schema setup blocks recurring
   writes. The two new fields are carried by the existing `select=*` backup.
@@ -82,6 +87,14 @@ invalid counts before writes, historical parity and both financial screens.
 A synthetic in-memory browser fixture at 390px verified conversion through the
 real edit form with no horizontal overflow and no production access. No actual
 database writes, commit, push or deployment were part of this validation.
+
+Counting-start separation: 106 offline tests passed. The regression converts a
+synthetic 50-payment loan effective December 2026, counting from August 2026.
+It checks every month through September 2030 in both expenses and reports:
+August-November financial fields and summaries stay unchanged; December is 5/50,
+January is 6/50, and each month has exactly one unchanged monthly charge. October
+2030 has no charge. A subsequent edit preserves the anchor; invalid start months
+are rejected before writing. No production rows are read or changed by the tests.
 
 Validation: 57 offline tests passed, plus syntax compilation and `git diff --check`.
 A local fixture at a 390px viewport verified editing through the calculator and

@@ -151,6 +151,61 @@ class RecurringCases(OfflineCase):
             later = self.context(route, '2032-08')['expenses'][0]
             self.assertEqual((later['expense_type'], later['amount']), ('standing', 150))
 
+    def test_december_conversion_counts_from_august_without_changing_prior_months(self):
+        self.row.update(raw_date='2026-08-10', date='2026-08-10', date_for_input='2026-08-10', amount=1320)
+        original = deepcopy(self.row)
+        previous = {}
+        def financial_rows(rows):
+            # The audit history/revision changes, but historical financial fields must not.
+            return [{key: value for key, value in row.items()
+                     if key not in ('recurring_history', 'recurring_revision')} for row in rows]
+        for route in ('/expenses', '/reports'):
+            for month in ('2026-08', '2026-09', '2026-10', '2026-11'):
+                context = self.context(route, month)
+                previous[route, month] = (deepcopy(financial_rows(context['expenses'])), deepcopy(context['summary']))
+        result = self.edit('2026-12', 1320, expense_type='installments', installments_count='50',
+                           installments_start_month='2026-08')
+        self.assertEqual(result.status_code, 302)
+        self.assertEqual(len(self.patch_calls), 1)
+        self.assertEqual(set(self.store), {1})
+        for key, value in original.items():
+            if key not in ('recurring_history', 'recurring_revision'):
+                self.assertEqual(self.row[key], value)
+        version = self.row['recurring_history'][0]
+        self.assertEqual((version['from_month'], version['installments_start_month']), ('2026-12', '2026-08'))
+        for route in ('/expenses', '/reports'):
+            for offset in range(50):
+                year, month_index = divmod(2026 * 12 + 7 + offset, 12)
+                month = f'{year:04d}-{month_index + 1:02d}'
+                context = self.context(route, month)
+                self.assertEqual(len(context['expenses']), 1)
+                self.assertEqual(context['expenses'][0]['id'], 1)
+                self.assertEqual(context['expenses'][0]['amount'], 1320)
+                self.assertEqual(context['summary']['total_commitments'], 1320)
+                self.assertEqual(context['summary']['total_spent'], 1320)
+                if offset < 4:
+                    self.assertEqual((financial_rows(context['expenses']), context['summary']), previous[route, month])
+                else:
+                    row = context['expenses'][0]
+                    self.assertEqual((row['current_installment'], row['total_installments']), (offset + 1, 50))
+            ended = self.context(route, '2030-10')
+            self.assertEqual(ended['expenses'], [])
+            self.assertEqual(ended['summary']['total_commitments'], 0)
+        page = self.client.get('/edit/1?month=2027-01').get_data(as_text=True)
+        self.assertIn('name="effective_month" value="2027-01"', page)
+        self.assertIn('name="installments_start_month" value="2026-08"', page)
+        self.edit('2027-01', 1320, expense_type='installments', installments_count='50')
+        for route in ('/expenses', '/reports'):
+            self.assertEqual(self.context(route, '2026-12')['expenses'][0]['current_installment'], 5)
+            self.assertEqual(self.context(route, '2027-01')['expenses'][0]['current_installment'], 6)
+
+    def test_invalid_counting_start_month_never_writes(self):
+        for start in ('', '2025-11', '2026-13', '0000-01', '2027-01'):
+            result = self.edit('2026-12', 100, expense_type='installments', installments_count='50',
+                               installments_start_month=start)
+            self.assertEqual(result.status_code, 200)
+        self.assertEqual(self.patch_calls, [])
+
     def test_editing_converted_series_does_not_restart_numbering(self):
         self.edit('2026-08', 1320, expense_type='installments', installments_count='50')
         self.edit('2026-12', 1400, expense_type='installments', installments_count='50', comment='תיאור מעודכן')

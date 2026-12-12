@@ -36,7 +36,7 @@
 
           {% if recurring %}
           <div class="compact-field">
-            <label for="effective-month">החל מחודש פיננסי</label>
+            <label for="effective-month">השינוי נכנס לתוקף מחודש</label>
             <input type="month" class="compact-input" id="effective-month" name="effective_month" value="{{ selected_month }}" min="{{ recurring_start }}" required>
             <input type="hidden" name="recurring_revision" value="{{ expense.recurring_revision }}">
             <p>החודש מתחיל ב־10 ומסתיים ב־9 בחודש הבא. חודשים קודמים יישמרו. עדכון יחול עד לשינוי עתידי שכבר נקבע.</p>
@@ -112,13 +112,18 @@
             <div class="type-helper" id="expense-type-helper" hidden></div>
           </div>
 
-          {% if recurring %}<p>המרה לתשלומים מתחילה סדרה מהחודש שנבחר, בסכום החודשי שלמטה. בעריכת סדרה קיימת נשמר חודש ההתחלה שלה. חודשים קודמים יישמרו. מספר התשלום יוצג אוטומטית, ואין צורך לכתוב אותו בפירוט.</p>{% endif %}
+          {% if recurring %}<p>השינוי יחול מהחודש שבחרת למעלה. תחילת ספירת התשלומים נבחרת בנפרד, ויכולה להיות מוקדמת יותר. הסכום נשאר חודשי, וחודשים שלפני תחולת השינוי יישמרו. מספר התשלום יוצג אוטומטית.</p>{% endif %}
 
           <!-- מספר תשלומים - מוצג רק בתשלומים -->
           <div class="compact-field" id="installments-field" style="{% if current_type != 'installments' %}display: none;{% endif %}">
             <label for="installments_count"><a class="drill-link" href="#installments_count" data-form-field="installments_count">מספר תשלומים</a></label>
             <div class="clear-count-wrap"><input type="number" name="installments_count" id="installments_count" value="{{ expense.installments_count or '' }}" inputmode="numeric" min="2" max="72" step="1" aria-label="מספר תשלומים"><button type="button" class="amount-keypad" onclick="openInstallmentsModal()" aria-label="פתיחת מקלדת תשלומים"><span class="material-icons clear-icon" aria-hidden="true">dialpad</span></button><span id="installments-text" hidden></span></div><p id="installment-preview" class="field-hint" aria-live="polite"></p>
             <div class="field-error" id="installments-error" aria-live="polite"></div>
+            {% if recurring %}
+            <label for="installments-start-month">חודש תחילת ספירת התשלומים</label>
+            <input type="month" class="compact-input" id="installments-start-month" name="installments_start_month" value="{{ request.form.get('installments_start_month', expense.get('recurring_installment_plan', {}).get('start_month', selected_month)) }}" min="{{ recurring_start }}" max="{{ selected_month }}" {% if current_type == 'installments' %}required{% else %}disabled{% endif %}>
+            <p class="field-hint">החודש שבו התשלום הראשון, גם אם ההמרה נכנסת לתוקף מאוחר יותר.</p>
+            {% endif %}
           </div>
 
           <!-- כפתורי פעולה -->
@@ -361,10 +366,19 @@
       var countInput = document.getElementById('installments_count');
       var count = Number(countInput.value);
       countInput.required = type === 'installments';
+      var startInput = document.getElementById('installments-start-month');
+      if (startInput) {
+        startInput.required = type === 'installments';
+        startInput.disabled = type !== 'installments';
+        startInput.max = document.getElementById('effective-month').value;
+      }
       ['min','max'].forEach(attr => { if (type === 'installments') countInput.setAttribute(attr, attr === 'min' ? '2' : '72'); else countInput.removeAttribute(attr); });
       document.getElementById('installment-preview').textContent = type === 'installments' && total > 0 && count >= 2 ? ({{ 'true' if recurring else 'false' }} ? total : total / count).toLocaleString('he-IL', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' ₪ לחודש · ' + count + ' תשלומים' : '';
     }
-    ['amount', 'installments_count'].forEach(id => document.getElementById(id).addEventListener('input', updateInstallmentPreview));
+    ['amount', 'installments_count', 'effective-month'].forEach(id => {
+      var field = document.getElementById(id);
+      if (field) field.addEventListener('input', updateInstallmentPreview);
+    });
 
     // Category Modal
     function openCategoryModal() {
