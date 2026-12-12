@@ -125,6 +125,69 @@ class RecurringCases(OfflineCase):
         self.edit('2026-01', 120)
         self.assert_months({'2025-12': 100, '2026-01': 120, '2026-02': 120, '2026-03': 0})
 
+    def test_conversion_to_50_preserves_prior_months_and_stops_after_last_payment(self):
+        self.row['amount'] = 1320
+        result = self.edit('2026-08', 1320, expense_type='installments', installments_count='50')
+        self.assertEqual(result.status_code, 302)
+        self.assertEqual(len(self.patch_calls), 1)
+        self.assertEqual(self.row['expense_type'], 'standing')
+        self.assertEqual(self.row['amount'], 1320)
+        for route in ('/expenses', '/reports'):
+            before = self.context(route, '2026-07')
+            self.assertEqual(before['expenses'][0]['expense_type'], 'standing')
+            for month, index in (('2026-08', 1), ('2026-09', 2), ('2026-12', 5), ('2030-09', 50)):
+                context = self.context(route, month)
+                row = context['expenses'][0]
+                self.assertEqual((row['current_installment'], row['total_installments'], row['amount']), (index, 50, 1320))
+                self.assertEqual(context['summary']['total_commitments'], 1320)
+            self.assertEqual(self.context(route, '2030-10')['expenses'], [])
+
+    def test_conversion_to_72_and_later_standing_version(self):
+        self.edit('2032-08', 150)
+        self.edit('2026-08', 100, expense_type='installments', installments_count='72')
+        for route in ('/expenses', '/reports'):
+            last = self.context(route, '2032-07')['expenses'][0]
+            self.assertEqual((last['current_installment'], last['total_installments']), (72, 72))
+            later = self.context(route, '2032-08')['expenses'][0]
+            self.assertEqual((later['expense_type'], later['amount']), ('standing', 150))
+
+    def test_editing_converted_series_does_not_restart_numbering(self):
+        self.edit('2026-08', 1320, expense_type='installments', installments_count='50')
+        self.edit('2026-12', 1400, expense_type='installments', installments_count='50', comment='תיאור מעודכן')
+        for route in ('/expenses', '/reports'):
+            before = self.context(route, '2026-09')['expenses'][0]
+            after = self.context(route, '2026-12')['expenses'][0]
+            self.assertEqual((before['current_installment'], before['amount']), (2, 1320))
+            self.assertEqual((after['current_installment'], after['amount']), (5, 1400))
+            self.assertEqual(self.context(route, '2030-09')['expenses'][0]['current_installment'], 50)
+            self.assertEqual(self.context(route, '2030-10')['expenses'], [])
+
+    def test_converted_editor_and_stop_keep_history(self):
+        self.edit('2026-01', 100, expense_type='installments', installments_count='50')
+        page = self.client.get('/edit/1?month=2026-02').get_data(as_text=True)
+        self.assertIn('value="50"', page)
+        self.assertNotIn('aria-label="תשלומים" disabled', page)
+        for route in ('/expenses', '/reports'):
+            with patch.object(self.module, 'fetch_expenses', return_value=[deepcopy(self.row)]), patch.object(self.module, 'fetch_payment_plans_map', return_value={}), patch.object(self.module, 'fetch_budgets_for_month', return_value=[]):
+                page = self.client.get(route, query_string={'month': '2026-02'}).get_data(as_text=True)
+            self.assertIn('data-recurring="1" data-revision="1"', page)
+        result = self.client.post('/delete/1', data={'effective_month': '2026-03', 'recurring_revision': '1'})
+        self.assertEqual(result.status_code, 302)
+        self.assertIn(1, self.store)
+        self.assertEqual(self.context('/reports', '2026-02')['expenses'][0]['current_installment'], 2)
+        self.assertEqual(self.context('/reports', '2026-03')['expenses'], [])
+
+    def test_invalid_conversion_counts_do_not_write(self):
+        for count in ('', '1', '73', '-2', '2.5', 'nan'):
+            self.assertEqual(self.edit('2026-01', 100, expense_type='installments', installments_count=count).status_code, 200)
+        self.assertEqual(self.patch_calls, [])
+
+    def test_invalid_installment_history_fails_closed(self):
+        self.edit('2026-01', 100, expense_type='installments', installments_count='50')
+        self.row['recurring_history'][0]['installments_count'] = 73
+        with self.assertRaises(self.module.RecurringEditError):
+            self.module.recurring_for_month(self.row, '2026-02')
+
     def test_start_boundary_invalid_month_amount_and_conversion_never_patch(self):
         for month, amount, extra in (
             ('2025-11', 120, {}), ('', 120, {}), ('2026-13', 120, {}), ('0000-01', 120, {}),

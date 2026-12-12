@@ -67,6 +67,7 @@ INCOME_CATEGORIES = (
 )
 
 SAVINGS_GOAL_CATEGORY = "יעד חיסכון"
+MAX_INSTALLMENTS = 72
 
 
 # =========================
@@ -318,7 +319,10 @@ def monthly_expenses(rows, plans, month, report_dates=False):
         if offset < 0 or (kind == "single" and not start <= parsed.date() <= end):
             continue
         if kind == "installments":
-            plan = plans.get(int(row["id"])) if row.get("id") else None
+            plan = row.get("recurring_installment_plan") or (plans.get(int(row["id"])) if row.get("id") else None)
+            if row.get("recurring_installment_plan"):
+                plan_year, plan_month = map(int, plan["start_month"].split("-"))
+                offset = month_diff(plan_year, plan_month, year, month_number)
             count_value = financial_amount((plan or {}).get("installments_count"))
             count = int(count_value) if count_value is not None and count_value.is_integer() and count_value > 0 else 0
             if count and offset >= count:
@@ -500,6 +504,14 @@ class RecurringEditError(ValueError):
     """הודעה בטוחה להצגה למשתמש, ללא פרטי תשובת API."""
 
 
+def checked_installments_count(value):
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{1,3}", value):
+        value = int(value)
+    if type(value) is not int or not 2 <= value <= MAX_INSTALLMENTS:
+        raise RecurringEditError(f"מספר התשלומים חייב להיות בין 2 ל־{MAX_INSTALLMENTS}")
+    return value
+
+
 def is_recurring_expense(expense):
     kind = normalize_expense_type_code(expense.get("expense_type"))
     return kind == "standing" or (bool(expense.get("is_fixed")) and kind != "installments")
@@ -532,6 +544,13 @@ def checked_recurring_history(expense):
         if month < start or (previous is not None and month <= previous) or type(entry.get("active")) is not bool:
             raise RecurringEditError("היסטוריית ההוצאה אינה תקינה; השינוי לא נשמר")
         if entry["active"]:
+            if entry.get("expense_type", "standing") not in ("standing", "installments"):
+                raise RecurringEditError("סוג ההוצאה בהיסטוריה אינו תקין")
+            if entry.get("expense_type") == "installments":
+                checked_installments_count(entry.get("installments_count"))
+                series_start = recurring_month(entry.get("installments_start_month", month))
+                if not start <= series_start <= month:
+                    raise RecurringEditError("חודש תחילת התשלומים אינו תקין")
             try:
                 amount = float(entry["amount"])
             except (KeyError, ValueError, TypeError):
@@ -548,7 +567,7 @@ def recurring_for_month(expense, month, include_inactive=False):
     if month < recurring_start_month(expense):
         return None
     result = expense.copy()
-    result.update(expense_type="standing", is_fixed=True, recurring_active=True)
+    result.update(expense_type="standing", is_fixed=True, recurring_active=True, recurring_source=True)
     for entry in checked_recurring_history(expense):
         if entry["from_month"] > month:
             break
@@ -556,6 +575,19 @@ def recurring_for_month(expense, month, include_inactive=False):
         if entry["active"]:
             result.update({key: entry[key] for key in ("category", "payment_method", "comment")})
             result["amount"] = float(entry["amount"])
+            result["expense_type"] = entry.get("expense_type", "standing")
+            result.pop("recurring_installment_plan", None)
+            result["installments_count"] = 0
+            if result["expense_type"] == "installments":
+                count = checked_installments_count(entry["installments_count"])
+                result["installments_count"] = count
+                result["recurring_installment_plan"] = {"start_month": entry.get("installments_start_month", entry["from_month"]),
+                    "installments_count": count, "payment_amount": result["amount"]}
+    if result.get("recurring_installment_plan"):
+        start_year, start_number = map(int, result["recurring_installment_plan"]["start_month"].split("-"))
+        year, number = map(int, month.split("-"))
+        if month_diff(start_year, start_number, year, number) >= result["installments_count"]:
+            result["recurring_active"] = False
     return result if result["recurring_active"] or include_inactive else None
 
 
@@ -586,6 +618,13 @@ def save_recurring_change(expense, month, submitted_revision, profile=None):
         if not math.isfinite(amount) or amount <= 0:
             raise RecurringEditError("סכום ההוצאה חייב להיות חיובי")
         entry = {"from_month": month, "active": True, "amount": str(amount)}
+        kind = profile.get("expense_type", "standing")
+        if kind not in ("standing", "installments"):
+            raise RecurringEditError("ניתן לבחור קבועה או תשלומים")
+        if kind == "installments":
+            entry.update(expense_type=kind, installments_count=checked_installments_count(profile.get("installments_count")))
+            current = recurring_for_month(expense, month, include_inactive=True)
+            entry["installments_start_month"] = (current or {}).get("recurring_installment_plan", {}).get("start_month", month)
         for key in ("category", "payment_method", "comment"):
             value = profile.get(key)
             if not isinstance(value, str) or not value.strip():
@@ -1130,7 +1169,7 @@ def add_expense():
 
             comment = request.form.get("comment", "")
             is_fixed = "is_fixed" in request.form
-            installments_count = int(request.form.get("installments_count", "0") or 0)
+            installments_count = checked_installments_count(request.form.get("installments_count", "")) if expense_type == "installments" else 0
             amount_str = request.form.get("amount", "0")
             payment_method = request.form.get("payment_method", "")
             date_str = request.form.get("date", "")
@@ -1210,9 +1249,11 @@ def edit_expense(expense_id):
                     raise RecurringEditError("פעולה לא תקינה")
                 profile = None
                 if action == "update":
-                    if normalize_expense_type_code(request.form.get("expense_type") or "standing") != "standing" or request.form.get("date") != exp["date_for_input"]:
-                        raise RecurringEditError("תאריך ההתחלה וסוג ההוצאה נשמרים; להמרה יש להפסיק ולהוסיף הוצאה נפרדת")
+                    if request.form.get("date") != exp["date_for_input"]:
+                        raise RecurringEditError("תאריך ההתחלה המקורי נשמר; בחר חודש להחלת השינוי")
                     profile = {key: request.form.get(key, "") for key in ("amount", "category", "payment_method", "comment")}
+                    profile["expense_type"] = normalize_expense_type_code(request.form.get("expense_type") or "standing")
+                    profile["installments_count"] = request.form.get("installments_count", "")
                 save_recurring_change(exp, request.form.get("effective_month"), request.form.get("recurring_revision"), profile)
                 flash("ההוצאה הקבועה הופסקה מהחודש שנבחר; ההיסטוריה נשמרה" if action == "stop" else "ההוצאה הקבועה עודכנה מהחודש שנבחר; ההיסטוריה נשמרה", "success")
                 return redirect(return_to)
@@ -1242,7 +1283,7 @@ def edit_expense(expense_id):
                 expense_type = normalize_expense_type_code(raw_type)
 
             is_fixed = "is_fixed" in request.form
-            installments_count = int(request.form.get("installments_count", "0") or 0)
+            installments_count = checked_installments_count(request.form.get("installments_count", "")) if expense_type == "installments" else 0
             amount_str = request.form.get("amount", "0")
 
             # עדכון ההוצאה עצמה
