@@ -54,15 +54,34 @@ ALTER TABLE public.expenses
   A submitted month and matching revision are required even for old clients.
   Mixed bulk actions preflight input, then stop on a write failure and report
   partial completion; they are not one database transaction.
-- Original recurring dates and types are fixed in this edit flow. To convert
-  to an ordinary/installment expense, stop the recurring one and add a separate
-  expense. Ordinary edits/deletes and installment calculations retain their flow.
+- Original recurring dates remain fixed. A recurring row can become installments
+  from the selected effective month, preserving preceding versions. Its amount
+  field is explicitly monthly; ordinary installment entry retains its total-amount
+  contract. Both add/edit forms and server validation allow 2 through 72 payments.
+- Converted versions store `expense_type`, `installments_count` and
+  `installments_start_month` inside the existing `recurring_history` JSON. The
+  base row remains recurring and the existing conditional PATCH saves everything
+  together. There is no additional expense row, payment-plan write or migration.
+  Reports resolve the version first, then count months from the series start.
+  Later edits retain that start and do not restart numbering. Scheduled later
+  versions keep their existing effective-month semantics. Stopping a converted
+  row uses recurring revision checks and preserves its history.
 - Empty history preserves the original behavior; no past financial values are
   reconstructed or corrected. Failed/unavailable schema setup blocks recurring
   writes. The two new fields are carried by the existing `select=*` backup.
 - Deployment is separate. After history is in use, reverting to older app code
   that ignores it will show incorrect future months and can overwrite base values.
   Retain this history-aware reader for any rollback; do not drop the new fields.
+  Once converted versions exist, rollback must also retain installment-version
+  interpretation: older readers would treat those versions as indefinite fixed
+  expenses. The local source ZIP is a code backup, not a live database snapshot.
+
+December 2026 installment update: 104 offline tests passed, including 50/72-payment
+first/last months, conversion, edits without restarting numbering, stopping,
+invalid counts before writes, historical parity and both financial screens.
+A synthetic in-memory browser fixture at 390px verified conversion through the
+real edit form with no horizontal overflow and no production access. No actual
+database writes, commit, push or deployment were part of this validation.
 
 Validation: 57 offline tests passed, plus syntax compilation and `git diff --check`.
 A local fixture at a 390px viewport verified editing through the calculator and

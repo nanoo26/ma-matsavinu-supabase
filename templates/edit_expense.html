@@ -13,7 +13,7 @@
   <div class="app-shell">
     <header class="app-header">
       <a class="app-title" href="{{ url_for('expenses', month=selected_month) }}">מה מצבינו</a>
-      <h1 class="app-subtitle">{{ 'עריכת קבועה' if recurring else 'עריכת תשלומים' if expense.expense_type == 'installments' else 'עריכת חד־פעמית' }}</h1>
+      <h1 class="app-subtitle">{{ 'עריכת הוצאה' if recurring else 'עריכת תשלומים' if expense.expense_type == 'installments' else 'עריכת חד־פעמית' }}</h1>
       {% include "tabs.html" %}
     </header>
 
@@ -40,7 +40,7 @@
             <input type="month" class="compact-input" id="effective-month" name="effective_month" value="{{ selected_month }}" min="{{ recurring_start }}" required>
             <input type="hidden" name="recurring_revision" value="{{ expense.recurring_revision }}">
             <p>החודש מתחיל ב־10 ומסתיים ב־9 בחודש הבא. חודשים קודמים יישמרו. עדכון יחול עד לשינוי עתידי שכבר נקבע.</p>
-            {% if not expense.recurring_active %}<p>ההוצאה הופסקה בחודש הזה. שמירת עדכון תחדש אותה מהחודש שבחרת.</p>{% endif %}
+            {% if not expense.recurring_active %}<p>ההוצאה אינה פעילה בחודש הזה. ניתן לעדכן את הסדרה או לבחור קבועה מהחודש הנבחר.</p>{% endif %}
           </div>
           {% endif %}
 
@@ -101,7 +101,7 @@
             <div class="type-buttons">
               <button type="button" class="type-btn {% if current_type == 'single' %}active{% endif %}" data-type="single" aria-label="חד פעמית" {% if recurring %}disabled{% endif %}>חד פעמית</button>
               <button type="button" class="type-btn {% if current_type == 'standing' %}active{% endif %}" data-type="standing" aria-label="קבועה">קבועה</button>
-              <button type="button" class="type-btn {% if current_type == 'installments' %}active{% endif %}" data-type="installments" aria-label="תשלומים" {% if recurring %}disabled{% endif %}>תשלומים</button>
+              <button type="button" class="type-btn {% if current_type == 'installments' %}active{% endif %}" data-type="installments" aria-label="תשלומים">תשלומים</button>
               <label class="fixed-status-chip {% if current_type != 'single' %}is-active{% endif %}" id="fixed-status-chip" aria-live="polite">
                 <input type="checkbox" name="is_fixed" id="is_fixed" value="1" class="auto-fixed-input" {% if current_type == 'single' %}disabled{% endif %} {% if current_type != 'single' %}checked{% endif %} aria-hidden="true" tabindex="-1">
                 <span class="fixed-status-box" id="fixed-indicator">✓</span>
@@ -112,12 +112,12 @@
             <div class="type-helper" id="expense-type-helper" hidden></div>
           </div>
 
-          {% if recurring %}<p>להמרה לסוג אחר, הפסק את הקבועה והוסף הוצאה נפרדת.</p>{% endif %}
+          {% if recurring %}<p>המרה לתשלומים מתחילה סדרה מהחודש שנבחר, בסכום החודשי שלמטה. בעריכת סדרה קיימת נשמר חודש ההתחלה שלה. חודשים קודמים יישמרו. מספר התשלום יוצג אוטומטית, ואין צורך לכתוב אותו בפירוט.</p>{% endif %}
 
           <!-- מספר תשלומים - מוצג רק בתשלומים -->
           <div class="compact-field" id="installments-field" style="{% if current_type != 'installments' %}display: none;{% endif %}">
             <label for="installments_count"><a class="drill-link" href="#installments_count" data-form-field="installments_count">מספר תשלומים</a></label>
-            <div class="clear-count-wrap"><input type="number" name="installments_count" id="installments_count" value="{{ expense.installments_count or '' }}" inputmode="numeric" min="2" max="36" step="1" aria-label="מספר תשלומים"><button type="button" class="amount-keypad" onclick="openInstallmentsModal()" aria-label="פתיחת מקלדת תשלומים"><span class="material-icons clear-icon" aria-hidden="true">dialpad</span></button><span id="installments-text" hidden></span></div><p id="installment-preview" class="field-hint" aria-live="polite"></p>
+            <div class="clear-count-wrap"><input type="number" name="installments_count" id="installments_count" value="{{ expense.installments_count or '' }}" inputmode="numeric" min="2" max="72" step="1" aria-label="מספר תשלומים"><button type="button" class="amount-keypad" onclick="openInstallmentsModal()" aria-label="פתיחת מקלדת תשלומים"><span class="material-icons clear-icon" aria-hidden="true">dialpad</span></button><span id="installments-text" hidden></span></div><p id="installment-preview" class="field-hint" aria-live="polite"></p>
             <div class="field-error" id="installments-error" aria-live="polite"></div>
           </div>
 
@@ -356,13 +356,13 @@
 
     function updateInstallmentPreview() {
       var type = document.getElementById('expense_type').value;
-      document.querySelector('#amount-label a').textContent = type === 'installments' ? 'סכום העסקה הכולל' : type === 'standing' ? 'סכום חודשי' : 'סכום ההוצאה';
+      document.querySelector('#amount-label a').textContent = type === 'installments' && !{{ 'true' if recurring else 'false' }} ? 'סכום העסקה הכולל' : type === 'standing' || {{ 'true' if recurring else 'false' }} ? 'סכום חודשי' : 'סכום ההוצאה';
       var total = Number(document.getElementById('amount').value.replace(/,/g, ''));
       var countInput = document.getElementById('installments_count');
       var count = Number(countInput.value);
       countInput.required = type === 'installments';
-      ['min','max'].forEach(attr => { if (type === 'installments') countInput.setAttribute(attr, attr === 'min' ? '2' : '36'); else countInput.removeAttribute(attr); });
-      document.getElementById('installment-preview').textContent = type === 'installments' && total > 0 && count >= 2 ? (total / count).toLocaleString('he-IL', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' ₪ לחודש · ' + count + ' תשלומים' : '';
+      ['min','max'].forEach(attr => { if (type === 'installments') countInput.setAttribute(attr, attr === 'min' ? '2' : '72'); else countInput.removeAttribute(attr); });
+      document.getElementById('installment-preview').textContent = type === 'installments' && total > 0 && count >= 2 ? ({{ 'true' if recurring else 'false' }} ? total : total / count).toLocaleString('he-IL', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' ₪ לחודש · ' + count + ' תשלומים' : '';
     }
     ['amount', 'installments_count'].forEach(id => document.getElementById(id).addEventListener('input', updateInstallmentPreview));
 
@@ -482,8 +482,8 @@
         alert('מספר תשלומים חייב להיות לפחות 2');
         return;
       }
-      if (count > 36) {
-        alert('מספר תשלומים מקסימלי הוא 36');
+      if (count > 72) {
+        alert('מספר תשלומים מקסימלי הוא 72');
         return;
       }
       document.getElementById('installments_count').value = count;

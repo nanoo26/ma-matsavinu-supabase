@@ -104,7 +104,7 @@
           <!-- מספר תשלומים - מוסתר בברירת מחדל -->
           <div class="compact-field" id="installments-field" style="display: none;">
             <label for="installments_count"><a class="drill-link" href="#installments_count" data-form-field="installments_count">מספר תשלומים</a></label>
-            <div class="clear-count-wrap"><input type="number" name="installments_count" id="installments_count" inputmode="numeric" min="2" max="36" step="1" aria-label="מספר תשלומים"><button type="button" class="amount-keypad" onclick="openInstallmentsModal()" aria-label="פתיחת מקלדת תשלומים"><span class="material-icons clear-icon" aria-hidden="true">dialpad</span></button><span id="installments-text" hidden></span></div><p id="installment-preview" class="field-hint" aria-live="polite"></p>
+            <div class="clear-count-wrap"><input type="number" name="installments_count" id="installments_count" inputmode="numeric" min="2" max="72" step="1" aria-label="מספר תשלומים"><button type="button" class="amount-keypad" onclick="openInstallmentsModal()" aria-label="פתיחת מקלדת תשלומים"><span class="material-icons clear-icon" aria-hidden="true">dialpad</span></button><span id="installments-text" hidden></span></div><p id="installment-preview" class="field-hint" aria-live="polite"></p>
             <div class="field-error" id="installments-error" aria-live="polite"></div>
           </div>
 
@@ -352,7 +352,7 @@
       var countInput = document.getElementById('installments_count');
       var count = Number(countInput.value);
       countInput.required = type === 'installments';
-      ['min','max'].forEach(attr => { if (type === 'installments') countInput.setAttribute(attr, attr === 'min' ? '2' : '36'); else countInput.removeAttribute(attr); });
+      ['min','max'].forEach(attr => { if (type === 'installments') countInput.setAttribute(attr, attr === 'min' ? '2' : '72'); else countInput.removeAttribute(attr); });
       document.getElementById('installment-preview').textContent = type === 'installments' && total > 0 && count >= 2 ? (total / count).toLocaleString('he-IL', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' ₪ לחודש · ' + count + ' תשלומים' : '';
     }
     ['amount', 'installments_count'].forEach(id => document.getElementById(id).addEventListener('input', updateInstallmentPreview));
@@ -473,8 +473,8 @@
         alert('מספר תשלומים חייב להיות לפחות 2');
         return;
       }
-      if (count > 36) {
-        alert('מספר תשלומים מקסימלי הוא 36');
+      if (count > 72) {
+        alert('מספר תשלומים מקסימלי הוא 72');
         return;
       }
       document.getElementById('installments_count').value = count;
