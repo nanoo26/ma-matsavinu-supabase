@@ -624,7 +624,11 @@ def save_recurring_change(expense, month, submitted_revision, profile=None):
         if kind == "installments":
             entry.update(expense_type=kind, installments_count=checked_installments_count(profile.get("installments_count")))
             current = recurring_for_month(expense, month, include_inactive=True)
-            entry["installments_start_month"] = (current or {}).get("recurring_installment_plan", {}).get("start_month", month)
+            previous_start = (current or {}).get("recurring_installment_plan", {}).get("start_month", month)
+            series_start = recurring_month(profile.get("installments_start_month", previous_start))
+            if not recurring_start_month(expense) <= series_start <= month:
+                raise RecurringEditError("תחילת ספירת התשלומים חייבת להיות בין תחילת ההוצאה לחודש תחולת השינוי")
+            entry["installments_start_month"] = series_start
         for key in ("category", "payment_method", "comment"):
             value = profile.get(key)
             if not isinstance(value, str) or not value.strip():
@@ -1254,6 +1258,8 @@ def edit_expense(expense_id):
                     profile = {key: request.form.get(key, "") for key in ("amount", "category", "payment_method", "comment")}
                     profile["expense_type"] = normalize_expense_type_code(request.form.get("expense_type") or "standing")
                     profile["installments_count"] = request.form.get("installments_count", "")
+                    if "installments_start_month" in request.form:
+                        profile["installments_start_month"] = request.form["installments_start_month"]
                 save_recurring_change(exp, request.form.get("effective_month"), request.form.get("recurring_revision"), profile)
                 flash("ההוצאה הקבועה הופסקה מהחודש שנבחר; ההיסטוריה נשמרה" if action == "stop" else "ההוצאה הקבועה עודכנה מהחודש שנבחר; ההיסטוריה נשמרה", "success")
                 return redirect(return_to)
